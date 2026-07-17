@@ -1,0 +1,14 @@
+{
+  "name": "verificahub-id-integrator-sample",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Sample integrator: 'Verify with phone' via VerificaHub id-api (authorize → code → exchange → signed assertion).",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "jose": "^5.9.6"
+  }
+}
