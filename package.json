@@ -5,7 +5,8 @@
   "type": "module",
   "description": "Sample integrator: 'Verify with phone' via VerificaHub id-api (authorize → code → exchange → signed assertion).",
   "scripts": {
-    "start": "node server.js"
+    "start": "node --env-file=.env server.js",
+    "dev": "node --env-file=.env --watch server.js"
   },
   "dependencies": {
     "express": "^4.21.2",

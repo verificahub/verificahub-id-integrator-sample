@@ -1,4 +1,4 @@
-# VerificaHub id — integrator sample
+# VERIFICAHUB ID — integrator sample
 
 A tiny Node/Express app showing how a site adds **"Verify with phone"** using the VerificaHub id-api
 (Module B). One process serves both the web page and the server-side callback/exchange.
@@ -13,19 +13,21 @@ POST /webhook     → optional reliability signal (see below)
 
 ## Run it
 
-1. **Create a client** in the VerificaHub dashboard (Clients → create). Copy the `client_id` + `client_secret`.
+1. **Create a client** in the Verificaub dashboard (Clients → create). Copy the `client_id` + `client_secret`.
 2. **Expose your localhost** so the redirect comes back to you and you get a stable https origin:
    ```bash
    ngrok http 3000            # copy the https URL, e.g. https://abc123.ngrok-free.app
    ```
 3. **Register the redirect_uri** on the client: add `https://<ngrok>/callback` to its **Redirect URIs**
    (exact match — id-api rejects anything not on the allowlist).
-4. **Configure + run:**
+4. **Configure + run** (one process — it serves both the web page *and* the API/callback; there is no
+   separate "api" and "ui" to start):
    ```bash
    cp .env.example .env        # set CLIENT_ID, CLIENT_SECRET, BASE_URL=<your ngrok https URL>
    npm install
-   set -a; . ./.env; set +a; npm start
+   npm run dev                 # auto-reload on save; or `npm start` for a plain run
    ```
+   Both scripts load `.env` automatically (`node --env-file`). Requires Node ≥ 20.6 (Node 22 recommended).
 5. Open the ngrok URL, click **Verify with phone**, complete the code on the hosted page — you land back on
    `/callback` with the verified number.
 
