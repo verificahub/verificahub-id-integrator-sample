@@ -1,0 +1,7 @@
+{
+  "require": {
+    "php": ">=8.2",
+    "ext-openssl": "*",
+    "phpseclib/phpseclib": "^3.0"
+  }
+}

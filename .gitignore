@@ -1,3 +1,9 @@
 node_modules
 .env
 npm-debug.log*
+
+examples/php/vendor/
+examples/csharp/bin/
+examples/csharp/obj/
+.venv/
+__pycache__/

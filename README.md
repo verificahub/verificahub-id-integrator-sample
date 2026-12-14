@@ -1,45 +1,91 @@
-# VERIFICAHUB ID — integrator sample
+# Verificahub ID integrator sample
 
-A tiny Node/Express app showing how a site adds **"Verify with phone"** using the VerificaHub id-api
-(Module B). One process serves both the web page and the server-side callback/exchange.
+Run the [Node.js app](#nodejs) for a complete sign-in, from the button to a verified phone number.
+The [Python](#python), [PHP](#php) and [C#](#c) examples generate an encrypted authorization URL for use in your own backend.
 
+## Setup
+
+1. Create a Verificahub ID client in the dashboard and register the exact callback URL, for example
+   `http://localhost:3000/callback`. For testing on another device, use an HTTPS tunnel and register its URL with the same path.
+2. Run `cp .env.example .env` in a fresh checkout. Set `CLIENT_ID`, `CLIENT_SECRET` and `BASE_URL` in the file.
+   Set `BASE_URL` to the app origin, for example `http://localhost:3000`. The examples append `/callback`.
+3. For a known number, set `EXPECTED_PHONE` to a test number you control in the format `+79991234567`.
+   Leave it empty to let the user enter their number. Keep the secret and full authorization links out of logs.
+
+Run the commands below from the repository root. Node.js reads `.env` automatically.
+For the command-line examples, set the variables in your shell or load your own trusted, shell-compatible `.env` once.
+
+```bash
+set -a
+. ./.env
+set +a
 ```
-GET  /            → "Verify with phone" button → id-api /authorize?client_id&redirect_uri&state
-                    (id-api hosts the phone + OTP page, then 302s back)
-GET  /callback    → receives ?code&state → POST id-api /exchange (client_id + secret) → verified phone
-                    → verifies the signed assertion against id-api's JWKS
-POST /webhook     → optional reliability signal (see below)
+
+## Node.js
+
+Use Node.js 22 or later. Set `ENCRYPTED_REQUEST=1` in `.env` for encrypted sign-in.
+By default the app starts an ordinary GET sign-in and ignores `EXPECTED_PHONE`.
+
+```bash
+npm ci
+npm start
 ```
 
-## Run it
+Run `npm test` to check signing and encryption with temporary keys and no client credentials.
 
-1. **Create a client** in the Verificaub dashboard (Clients → create). Copy the `client_id` + `client_secret`.
-2. **Expose your localhost** so the redirect comes back to you and you get a stable https origin:
-   ```bash
-   ngrok http 3000            # copy the https URL, e.g. https://abc123.ngrok-free.app
-   ```
-3. **Register the redirect_uri** on the client: add `https://<ngrok>/callback` to its **Redirect URIs**
-   (exact match — id-api rejects anything not on the allowlist).
-4. **Configure + run** (one process — it serves both the web page *and* the API/callback; there is no
-   separate "api" and "ui" to start):
-   ```bash
-   cp .env.example .env        # set CLIENT_ID, CLIENT_SECRET, BASE_URL=<your ngrok https URL>
-   npm install
-   npm run dev                 # auto-reload on save; or `npm start` for a plain run
-   ```
-   Both scripts load `.env` automatically (`node --env-file`). Requires Node ≥ 20.6 (Node 22 recommended).
-5. Open the ngrok URL, click **Verify with phone**, complete the code on the hosted page — you land back on
-   `/callback` with the verified number.
+Open your configured `BASE_URL` and click **Verify with phone**. The app creates a fresh request
+on click. Complete verification in the same browser. The [callback](./server.js) checks the
+browser cookie and one-time state, exchanges the code and verifies the signed assertion using the
+issuer, client ID, nonce, verified flag and expected phone.
 
-> Why ngrok, not `localhost`? id-api does allow an `http://localhost:PORT/callback` redirect (loopback), so
-> the browser round-trip works locally. But ngrok gives a stable **https** origin that also works for the
-> optional webhook (id-api → your server, which can't reach `localhost`) and for testing from a phone.
+The demo keeps attempts in memory for 15 minutes and supports one active attempt per browser.
+For a multi-instance app, use shared server-side sessions. The optional `/webhook` route is a
+placeholder and never establishes verification.
 
-## What about the webhook?
+## Python
 
-**You're right that it's not the main path.** The result is delivered by the **redirect → code → exchange**
-above; that's complete on its own. The webhook is an *optional reliability signal*: id-api can POST the
-outcome (masked phone only) to your `/webhook` so you still learn a verification **succeeded even if the
-browser redirect was lost** (user closed the tab / dropped network after verifying but before the 302). It
-also fits future async methods. For a plain verify-only flow you can ignore it. **Note:** id-api doesn't fire
-webhooks yet — the field just stores the URL on the client; `/webhook` here is a placeholder for when it does.
+Use Python 3.12 or later. [authorize.py](./examples/python/authorize.py) uses `jwcrypto` and `cryptography`.
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r examples/python/requirements.txt
+.venv/bin/python examples/python/authorize.py
+```
+
+## PHP
+
+Use PHP 8.2 or later with OpenSSL, HTTPS streams and Composer 2.
+[authorize.php](./examples/php/authorize.php) uses phpseclib for RSA-OAEP with SHA-256 and MGF1-SHA256.
+
+```bash
+composer install --working-dir=examples/php
+php examples/php/authorize.php
+```
+
+## C#
+
+Use the .NET 10 SDK. [Program.cs](./examples/csharp/Program.cs) uses jose-jwt and the .NET cryptography APIs.
+
+```bash
+dotnet run --project examples/csharp
+```
+
+## How to use an encrypted link
+
+The command-line examples print a URL and stop. They always use encryption. To integrate one,
+save the generated state, nonce and expected phone in the user's server-side session **before**
+redirecting to the URL. The standalone generators have no callback handler. A link they produce
+does not belong to the Node app's session.
+
+- Fetch the [public JWKS](https://id-api.verificahub.ru/.well-known/jwks.json) and select the RSA
+  key with `use=enc` and `alg=RSA-OAEP-256`. Use the returned `kid`. The [Node helper](./encrypted-request.js)
+  caches this key for five minutes.
+- Derive 32 bytes with HKDF-SHA256 using the UTF-8 client secret as input, client ID as salt and
+  `verificahub-id/authorize/v1` as info. Sign the claims with HS256, then encrypt the signed JWT
+  with RSA-OAEP-256 and A256GCM. Only the backend needs the client secret.
+- Open the link once within 120 seconds. Generate a fresh `jti`, state and nonce for each new attempt.
+- At the registered callback verify state, exchange the code server-side, then verify the RS256
+  assertion against the signing key (`use=sig`). Check the verified phone against your saved number.
+
+See [encrypted requests](https://docs.verificahub.ru/en/docs/id/encrypted-request/) and
+[code exchange](https://docs.verificahub.ru/en/docs/id/integration/) for the wire formats.
