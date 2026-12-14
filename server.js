@@ -2,6 +2,7 @@
 import { encryptedRequest } from "./encrypted-request.js";
 import express from "express";
 import crypto from "crypto";
+import { resolve } from "node:path";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 
 const {
@@ -22,7 +23,7 @@ if (!CLIENT_ID || !CLIENT_SECRET || !BASE_URL) {
 
 const issuer = ID_API_URL.replace(/\/$/, "");
 const hosted = ID_WEB_URL || (issuer === "https://id-api.verificahub.ru" ? "https://id.verificahub.ru" : issuer);
-if (ENCRYPTED_REQUEST === "1" && EXPECTED_PHONE && !/^\+7[0-9]{10}$/.test(EXPECTED_PHONE)) {
+if ((ENCRYPTED_REQUEST === "1" || process.env.WIDGET_DIR) && EXPECTED_PHONE && !/^\+7[0-9]{10}$/.test(EXPECTED_PHONE)) {
   throw new Error("Invalid EXPECTED_PHONE");
 }
 const REDIRECT_URI = `${BASE_URL.replace(/\/$/, "")}/callback`;
@@ -30,8 +31,13 @@ const JWKS = createRemoteJWKSet(new URL(`${issuer}/.well-known/jwks.json`));
 const pendingStates = new Map(); // state -> expected nonce and number for this demo attempt
 
 const cookie = { httpOnly: true, secure: BASE_URL.startsWith("https:"), sameSite: "lax", path: "/callback" };
+const proofCookie = { ...cookie, path: "/leads" };
+const proofs = new Map();
 const lifetime = 15 * 60_000;
 setInterval(() => {
+  for (const [key, proof] of proofs) {
+    if (proof.expires <= Date.now()) proofs.delete(key);
+  }
   for (const [id, attempt] of pendingStates) {
     if (attempt.expires <= Date.now()) pendingStates.delete(id);
   }
@@ -58,13 +64,42 @@ app.get("/", (_req, res) => {
     </form>`));
 });
 
-app.post("/start", async (_req, res) => {
+// Opt in to the widget example without exposing a directory or requiring a second checkout.
+if (process.env.WIDGET_DIR) {
+  for (const asset of ["widget.js", "logo.svg", "example.html"]) {
+    app.get("/" + asset, (_req, res) => res.set("Referrer-Policy", "same-origin").sendFile(resolve(process.env.WIDGET_DIR, asset)));
+  }
+  app.post("/auth/start", (req, res) => {
+    if (req.get("origin") !== new URL(BASE_URL).origin || !req.is("application/json")) return res.sendStatus(403);
+    const { phone, mode } = req.body;
+    if (!["popup", "redirect", "modal", "inline"].includes(mode) ||
+        (phone !== undefined && (typeof phone !== "string" || !/^\+7[0-9]{10}$/.test(phone)))) {
+      return res.sendStatus(400);
+    }
+    if (EXPECTED_PHONE && phone && phone !== EXPECTED_PHONE) return res.sendStatus(400);
+    return start(res, { mode, phone: EXPECTED_PHONE || phone });
+  });
+  app.post("/leads", express.urlencoded({ extended: false }), (req, res) => {
+    if (req.get("origin") !== new URL(BASE_URL).origin) return res.sendStatus(403);
+    const key = req.headers.cookie?.match(/(?:^|; *)vh_proof=([a-f0-9]{64})(?:;|$)/)?.[1];
+    const proof = proofs.get(key);
+    proofs.delete(key);
+    res.clearCookie("vh_proof", proofCookie);
+    const phone = typeof req.body?.phone === "string" && req.body.phone.replace(/[ ()-]/g, "");
+    if (!proof || proof.expires <= Date.now() || phone !== proof.phone) return res.sendStatus(403);
+    res.send(page("Phone verified", "<p>Demo submission accepted. No lead was saved.</p>"));
+  });
+}
+
+app.post("/start", (_req, res) => start(res));
+
+async function start(res, widget) {
   const state = crypto.randomBytes(16).toString("hex");
   const nonce = crypto.randomBytes(16).toString("hex");
   const authorize = new URL("/authorize", hosted);
   authorize.searchParams.set("client_id", CLIENT_ID);
-  const phone = ENCRYPTED_REQUEST === "1" ? EXPECTED_PHONE || undefined : undefined;
-  if (ENCRYPTED_REQUEST === "1") {
+  const phone = widget ? widget.phone : ENCRYPTED_REQUEST === "1" ? EXPECTED_PHONE || undefined : undefined;
+  if (widget || ENCRYPTED_REQUEST === "1") {
     try {
       const request = await encryptedRequest({
         issuer, client_id: CLIENT_ID, client_secret: CLIENT_SECRET,
@@ -80,10 +115,20 @@ app.post("/start", async (_req, res) => {
     authorize.searchParams.set("nonce", nonce);
   }
   const browser = crypto.randomBytes(32).toString("hex");
-  pendingStates.set(state, { browser, nonce, phone, expires: Date.now() + lifetime });
+  pendingStates.set(state, { browser, nonce, phone, popup: !!widget && widget.mode !== "redirect", expires: Date.now() + lifetime });
   res.cookie("vh_attempt", browser, { ...cookie, maxAge: lifetime });
+  if (widget) return res.json({ url: authorize.href });
   res.redirect(303, authorize.toString());
-});
+}
+
+function popupResult(res, type) {
+  res.send(page("Verificahub ID", `<p>Return to the original tab.</p>
+    <script>
+      const framed = window.parent !== window;
+      (framed ? window.parent : window.opener)?.postMessage({type: "vh-id:${type}"}, location.origin);
+      if (!framed) window.close();
+    </script>`));
+}
 
 // Match the callback to the browser and consume the attempt before the exchange.
 app.get("/callback", async (req, res) => {
@@ -96,6 +141,7 @@ app.get("/callback", async (req, res) => {
   pendingStates.delete(state);
   res.clearCookie("vh_attempt", cookie);
   if (error || typeof code !== "string" || !code) {
+    if (expected.popup) return popupResult(res, "cancel");
     return res.status(400).send(page("Verification cancelled", '<p><a href="/">Try again</a></p>'));
   }
 
@@ -119,6 +165,14 @@ app.get("/callback", async (req, res) => {
       typeof claims.phone_number !== "string" || !/^\+7[0-9]{10}$/.test(claims.phone_number) ||
       (expected.phone && claims.phone_number !== expected.phone)) {
     return res.status(400).send(page("Verification failed", "<p>The assertion does not match this attempt.</p>"));
+  }
+  if (expected.popup) {
+    if (expected.phone) {
+      const key = crypto.randomBytes(32).toString("hex");
+      proofs.set(key, { phone: claims.phone_number, expires: Date.now() + 120_000 });
+      res.cookie("vh_proof", key, { ...proofCookie, maxAge: 120_000 });
+    }
+    return popupResult(res, "complete");
   }
   res.send(page("Verified ✓", `<p><b>${claims.phone_number}</b></p><p><a href="/">Start over</a></p>`));
 });

@@ -89,3 +89,18 @@ does not belong to the Node app's session.
 
 See [encrypted requests](https://docs.verificahub.ru/en/docs/id/encrypted-request/) and
 [code exchange](https://docs.verificahub.ru/en/docs/id/integration/) for the wire formats.
+
+## JavaScript widget
+
+With the Verificahub ID widget checked out next to this project, set
+`WIDGET_DIR=../verificahub-id-widget` in `.env`. Restart the sample and visit
+`/example.html` on the exact origin configured in `BASE_URL`. Use the registered
+`/callback` on that same origin. The widget example always starts encrypted requests.
+
+Try a custom sign-in button, then submit a number. The popup signals completion only after
+the backend checks the assertion. The sample accepts a matching form submission once within
+two minutes. Its in-memory proof store is for a single process. No lead or account is created.
+For a real site, bind the result to the current user and action, use durable server sessions,
+and apply your normal CSRF and abuse controls.
+
+For an opt-in embedded test use HTTPS, register the exact site origin for embedding and set the SDK mode to `modal` or `inline` with a separate inline container. The sample uses the same encrypted request and code exchange. Its callback signals the original page only after verification. Browser-only results cannot authorize `/leads`.
